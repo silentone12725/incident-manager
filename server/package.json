@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "set-role": "node scripts/set-role.js",
     "test": "node --test --test-concurrency=1 --test-timeout=60000 tests/"
   },
   "description": "",

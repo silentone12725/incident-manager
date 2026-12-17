@@ -39,11 +39,24 @@ scripts/send-alert.sh resolved payments critical
 ```
 
 ## On-call schedule
-There is a single rotating schedule for the whole app. `GET /api/oncall` returns it together with whoever is on call right now; `PUT /api/oncall` replaces it. Both need a token. A new incident gets `assignedTo` set to the member on call when it is created (it stays `null` if there is no schedule or nobody is on call yet); repeat alerts never change it.
+There is a single rotating schedule for the whole app. `GET /api/oncall` returns it together with whoever is on call right now; `PUT /api/oncall` replaces it. Both need a token, and `PUT` also needs the **admin** role (members get 403). A new incident gets `assignedTo` set to the member on call when it is created (it stays `null` if there is no schedule or nobody is on call yet); repeat alerts never change it.
 
 The schedule is `members` (user ids, in rotation order, 1 to 100), `rotationHours` (0.01 to 8760) and `startDate` (an ISO 8601 datetime with `Z` or an offset, e.g. `2026-01-01T09:00:00Z`). The first member is on call from `startDate`; each member holds a slot of `rotationHours`, and exactly at a handover the next member takes over. Before `startDate` nobody is on call.
 
-These examples are illustrative: the test suite sends the same kinds of requests, but the commands below are not run automatically. Server on `localhost:4000`:
+### Roles
+Every user is a `member` or an `admin`. Registration only ever creates members, so nobody can make themselves an admin. The role is read from the database on every schedule update, so a promotion or demotion applies at once, even to a token that is already issued.
+
+Admins are made by whoever runs the server, with database access. `set-role` only updates an existing account, it does not create one, so first register the account through the API, then run it from `server/`:
+
+```bash
+cd server && npm run set-role -- ada@example.com admin     # or: member
+```
+
+The email is matched ignoring case and surrounding spaces. An unknown email, an invalid role, missing arguments or a database error print the reason and exit non-zero.
+
+Known limitation: `GET /api/oncall` returns the on-call member's name and email to every authenticated user, and registration is open.
+
+These examples are illustrative (and assume Ada has been made an admin as above, otherwise the `PUT` returns 403): the test suite sends the same kinds of requests, but the commands below are not run automatically. Server on `localhost:4000`:
 
 ```bash
 # Register a user, or log in if the account already exists; prints { token, user: { id, ... } }

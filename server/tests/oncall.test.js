@@ -9,6 +9,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
 const Incident = require('../src/models/Incident');
 const Schedule = require('../src/models/Schedule');
+const User = require('../src/models/User');
 const { currentOnCall } = require('../src/services/oncall');
 const svc = require('../src/services/incidentService');
 const { boot } = require('../src/boot');
@@ -299,6 +300,7 @@ describe('/api/oncall', () => {
   async function setup() {
     const ada = await register('Ada', 'ada@example.com');
     const grace = await register('Grace', 'grace@example.com');
+    await User.updateOne({ _id: ada.id }, { role: 'admin' }); // registration only creates members
     return { ada, grace, auth: { Authorization: `Bearer ${ada.token}` } };
   }
   const put = (auth, body) => request(app).put('/api/oncall').set(auth).send(body);
@@ -536,4 +538,133 @@ describe('on-call assignment in processAlert', () => {
     expect(String(dup.incident.assignedTo)).toBe(String(a));
     expect(String((await Incident.findById(created.incident._id)).assignedTo)).toBe(String(a));
   });
+});
+
+describe('roles', () => {
+  const register = async (name, email) => {
+    const res = await request(app).post('/api/auth/register').send({ name, email, password: 'password123' });
+    return { token: res.body.token, id: res.body.user.id, user: res.body.user };
+  };
+  const as = (u) => ({ Authorization: `Bearer ${u.token}` });
+  const put = (u, members) =>
+    request(app).put('/api/oncall').set(as(u)).send({ members, rotationHours: 12, startDate: '2026-01-01T09:00:00Z' });
+
+  it('registration only creates members, whatever the order or email', async () => {
+    const a = await register('First', 'first@example.com');
+    const b = await register('Admin', 'admin@example.com');
+    expect(a.user.role).toBe('member');
+    expect(b.user.role).toBe('member');
+  });
+
+  it('a member gets 403 on PUT, the schedule stays unchanged, and GET still works', async () => {
+    const m = await register('Mia', 'mia@example.com');
+    const res = await put(m, [m.id]);
+    expect(res.status).toBe(403);
+    expect(await Schedule.countDocuments()).toBe(0);
+    expect((await request(app).get('/api/oncall').set(as(m))).status).toBe(200);
+  });
+
+  it('an admin can PUT', async () => {
+    const a = await register('Ada', 'ada@example.com');
+    await User.updateOne({ _id: a.id }, { role: 'admin' });
+    expect((await put(a, [a.id])).status).toBe(200);
+  });
+
+  it('demotion applies to a still-valid token on the next request', async () => {
+    const a = await register('Ada', 'ada@example.com');
+    await User.updateOne({ _id: a.id }, { role: 'admin' });
+    expect((await put(a, [a.id])).status).toBe(200);
+    await User.updateOne({ _id: a.id }, { role: 'member' });
+    expect((await put(a, [a.id])).status).toBe(403);
+  });
+
+  it('promotion applies to the same token on the next request', async () => {
+    const a = await register('Ada', 'ada@example.com');
+    expect((await put(a, [a.id])).status).toBe(403);
+    await User.updateOne({ _id: a.id }, { role: 'admin' });
+    expect((await put(a, [a.id])).status).toBe(200);
+  });
+
+  it('a token for a deleted user gets 401 on PUT', async () => {
+    const a = await register('Ada', 'ada@example.com');
+    await User.deleteOne({ _id: a.id });
+    expect((await put(a, [a.id])).status).toBe(401);
+  });
+
+  it('login returns the stored role', async () => {
+    const a = await register('Ada', 'ada@example.com');
+    await User.updateOne({ _id: a.id }, { role: 'admin' });
+    const res = await request(app).post('/api/auth/login').send({ email: 'ada@example.com', password: 'password123' });
+    expect(res.body.user.role).toBe('admin');
+  });
+});
+
+describe('set-role script', () => {
+  const run = (args, mongoUri) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, ['scripts/set-role.js', ...args], {
+        cwd: SERVER_DIR,
+        env: { ...process.env, MONGO_URI: mongoUri },
+      });
+      let stderr = '';
+      let stdout = '';
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.stderr.on('data', (d) => { stderr += d; });
+      // A hung process must fail the test, not the whole run.
+      const timer = setTimeout(() => { child.kill(); resolve({ code: 'timeout', stdout, stderr }); }, 15000);
+      child.on('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+    });
+
+  const dbUri = () => mongod.getUri('set-role-test');
+  const seed = () =>
+    mongoose.connection.useDb('set-role-test').collection('users').insertOne({
+      name: 'Ada', email: 'ada@example.com', passwordHash: 'x', role: 'member',
+    });
+  const roleOf = async () =>
+    (await mongoose.connection.useDb('set-role-test').collection('users').findOne({ email: 'ada@example.com' })).role;
+  afterEach(async () => { await mongoose.connection.useDb('set-role-test').collection('users').deleteMany({}); });
+
+  it('promotes and demotes an existing user and exits 0', { timeout: 20000 }, async () => {
+    await seed();
+    const up = await run(['ada@example.com', 'admin'], dbUri());
+    expect(up.code).toBe(0);
+    expect(await roleOf()).toBe('admin');
+    const down = await run(['ada@example.com', 'member'], dbUri());
+    expect(down.code).toBe(0);
+    expect(await roleOf()).toBe('member');
+  });
+
+  it('finds the user whatever the case and surrounding spaces of the email', { timeout: 20000 }, async () => {
+    await seed();
+    const res = await run([' ADA@Example.com ', 'admin'], dbUri());
+    expect(res.code).toBe(0);
+    expect(await roleOf()).toBe('admin');
+  });
+
+  const failures = {
+    'unknown email': [['nobody@example.com', 'admin'], () => dbUri()],
+    'invalid role': [['ada@example.com', 'root'], () => dbUri()],
+    'missing email': [[], () => dbUri()],
+    'missing role': [['ada@example.com'], () => dbUri()],
+    'unreachable database': [
+      ['ada@example.com', 'admin'],
+      async () => {
+        const srv = net.createServer();
+        await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+        const { port } = srv.address();
+        await new Promise((r) => srv.close(r));
+        return `mongodb://127.0.0.1:${port}/x?serverSelectionTimeoutMS=500`;
+      },
+    ],
+  };
+  for (const [name, [args, uri]] of Object.entries(failures)) {
+    it(`exits non-zero, explains itself and terminates: ${name}`, { timeout: 20000 }, async () => {
+      await seed();
+      const res = await run(args, await uri());
+      expect(res.code === 'timeout').toBe(false);
+      expect(res.code === 0).toBe(false);
+      expect(res.stderr.length > 0).toBe(true);
+      expect(await roleOf()).toBe('member');
+    });
+  }
 });

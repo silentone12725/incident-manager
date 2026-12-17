@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { HttpError } = require('./errors');
+const mongoose = require('mongoose');
+const User = require('../models/User');
+const { HttpError, asyncHandler } = require('./errors');
 
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
@@ -15,9 +17,18 @@ function requireAuth(req, res, next) {
   }
 }
 
+// Reads the role from the database on every call, so a promotion or demotion
+// applies to tokens that are already issued. Use after requireAuth.
+const requireAdmin = asyncHandler(async (req, res, next) => {
+  const user = mongoose.isValidObjectId(req.user.id) ? await User.findById(req.user.id).select('role') : null;
+  if (!user) throw new HttpError(401, 'Unknown user');
+  if (user.role !== 'admin') throw new HttpError(403, 'Admin only');
+  next();
+});
+
 function requireWebhookKey(req, res, next) {
   if (req.headers['x-api-key'] !== config.webhookApiKey) return next(new HttpError(401, 'Invalid API key'));
   next();
 }
 
-module.exports = { requireAuth, requireWebhookKey };
+module.exports = { requireAuth, requireAdmin, requireWebhookKey };

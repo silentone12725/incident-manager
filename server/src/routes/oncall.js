@@ -3,7 +3,7 @@ const { z } = require('zod');
 const Schedule = require('../models/Schedule');
 const User = require('../models/User');
 const { currentOnCall } = require('../services/oncall');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin } =require('../middleware/auth');
 const { HttpError, asyncHandler } = require('../middleware/errors');
 
 router.use(requireAuth);
@@ -24,7 +24,7 @@ router.get('/', asyncHandler(async (req, res) => {
   res.json({ schedule, onCall: user ? { id: user.id, name: user.name, email: user.email } : null });
 }));
 
-router.put('/', asyncHandler(async (req, res) => {
+router.put('/', requireAdmin, asyncHandler(async (req, res) => {
   const { members, rotationHours, startDate } = scheduleSchema.parse(req.body);
 
   const distinct = [...new Set(members)];
