@@ -37,6 +37,15 @@ const deferred = () => {
 };
 const silenceErrors = () => mock.method(console, 'error', () => {});
 
+// Fail fast with a clear message instead of waiting forever for a step that never happens.
+function within(promise, label, ms = 2000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out after ${ms} ms waiting for ${label}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 describe('currentOnCall', () => {
   const START = new Date('2026-01-01T09:00:00.000Z');
   const at = (slots) => new Date(START.getTime() + slots * H);
@@ -142,7 +151,7 @@ describe('Schedule unique index', () => {
 });
 
 describe('boot (injected steps)', () => {
-  it('does not listen or start jobs until createIndexes has finished', async () => {
+  it('does not listen or start jobs until createIndexes has finished', { timeout: 5000 }, async () => {
     const events = [];
     const started = deferred();
     const release = deferred();
@@ -159,26 +168,26 @@ describe('boot (injected steps)', () => {
       exit: () => { events.push('exit'); },
     });
 
-    await started.promise;
+    await within(started.promise, 'boot to call createIndexes');
     expect(events).toEqual(['connect', 'createIndexes:start']);
 
     release.resolve();
-    await done;
+    await within(done, 'boot to finish after createIndexes was released');
     expect(events).toEqual(['connect', 'createIndexes:start', 'createIndexes:end', 'listen', 'startJobs']);
   });
 
-  it('exits 1 and never listens when createIndexes fails', async () => {
+  it('exits 1 and never listens when createIndexes fails', { timeout: 5000 }, async () => {
     const logged = silenceErrors();
     const events = [];
     const codes = [];
     try {
-      await boot({
+      await within(boot({
         connect: async () => { events.push('connect'); },
         createIndexes: async () => { throw new Error('index build failed'); },
         listen: () => { events.push('listen'); },
         startJobs: () => { events.push('startJobs'); },
         exit: (code) => { codes.push(code); },
-      });
+      }), 'boot to finish after createIndexes failed');
       expect(logged.mock.callCount() > 0).toBe(true);
     } finally {
       logged.mock.restore();
@@ -187,18 +196,18 @@ describe('boot (injected steps)', () => {
     expect(events).toEqual(['connect']);
   });
 
-  it('exits 1 and skips createIndexes when connect fails', async () => {
+  it('exits 1 and skips createIndexes when connect fails', { timeout: 5000 }, async () => {
     const logged = silenceErrors();
     const events = [];
     const codes = [];
     try {
-      await boot({
+      await within(boot({
         connect: async () => { throw new Error('no mongo'); },
         createIndexes: async () => { events.push('createIndexes'); },
         listen: () => { events.push('listen'); },
         startJobs: () => { events.push('startJobs'); },
         exit: (code) => { codes.push(code); },
-      });
+      }), 'boot to finish after connect failed');
     } finally {
       logged.mock.restore();
     }
@@ -262,20 +271,22 @@ describe('real server.js startup', () => {
     const port = await freePort();
     const { child, out, closed } = startServer(mongod.getUri('startup-fail'), port);
     let code;
+    let refused = false;
     try {
       code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('timeout'), 20000))]);
+      try {
+        // A listening server would answer; a dead one refuses. Never wait forever for a reply.
+        await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
+      } catch (err) {
+        refused = err.name !== 'TimeoutError' && err.name !== 'AbortError';
+      }
     } finally {
       child.kill();
+      await closed;
     }
     expect(code === 'timeout').toBe(false);
     expect(code === 0).toBe(false);
     expect(out.stdout.includes('API listening')).toBe(false);
-    let refused = false;
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/health`);
-    } catch {
-      refused = true;
-    }
     expect(refused).toBe(true);
   });
 });
