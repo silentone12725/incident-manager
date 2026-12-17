@@ -14,7 +14,9 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) {
     if (res.status === 401 && token) setToken(null);
     const detail = data.details ? ': ' + data.details.map((d) => d.message).join(', ') : '';
-    throw new Error((data.error || 'Request failed') + detail);
+    const err = new Error((data.error || 'Request failed') + detail);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }

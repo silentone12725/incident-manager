@@ -4,7 +4,7 @@ import IncidentDetail from './IncidentDetail.jsx';
 
 const fmt = (s) => (s == null ? '—' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
 
-export default function Dashboard() {
+export default function Dashboard({ onUnauthorized }) {
   const [stats, setStats] = useState(null);
   const [data, setData] = useState({ items: [], total: 0, pages: 1 });
   const [filters, setFilters] = useState({ status: '', severity: '', page: 1 });
@@ -19,6 +19,10 @@ export default function Dashboard() {
       setData(list);
       setError('');
     } catch (err) {
+      if (err && err.status === 401 && onUnauthorized) {
+        onUnauthorized();
+        return;
+      }
       setError(err.message);
     }
   }, [filters]);
