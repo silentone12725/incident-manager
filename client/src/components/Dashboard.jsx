@@ -69,7 +69,7 @@ export default function Dashboard({ onUnauthorized }) {
               <td><span className={`badge ${i.severity}`}>{i.severity}</span></td>
               <td>{i.title}</td>
               <td>{i.service}</td>
-              <td>{i.status}</td>
+              <td>{i.status}{i.escalationLevel > 0 && <> <span className="badge high">L{i.escalationLevel}</span></>}</td>
               <td>{i.alertCount}</td>
               <td>{new Date(i.lastAlertAt).toLocaleString()}</td>
             </tr>
