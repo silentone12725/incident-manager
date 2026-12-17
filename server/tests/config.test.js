@@ -37,7 +37,7 @@ const settings = [
 
 const invalid = [
   ['unset', undefined], ['empty', ''], ['spaces only', '   '],
-  ['15oops', '15oops'], ['1.5e1x', '1.5e1x'], ['abc', 'abc'], ['NaN', 'NaN'], ['Infinity', 'Infinity'],
+  ['15oops', '15oops'], ['30oops', '30oops'], ['1.5e1x', '1.5e1x'], ['abc', 'abc'], ['NaN', 'NaN'], ['Infinity', 'Infinity'],
   ['0', '0'], ['-5', '-5'], ['+5', '+5'], ['0x10', '0x10'], ['0b10', '0b10'],
   ['1e1', '1e1'], ['1_0', '1_0'], ['.5', '.5'], ['5.', '5.'],
 ];
