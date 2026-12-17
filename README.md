@@ -9,6 +9,7 @@ A small MERN incident and alert management app, inspired by on-call tooling for 
 - Timeline per incident, with manual notes
 - Dashboard with filters, pagination, and MTTA/MTTR stats
 - Public status page (services with open incidents)
+- On-call rotation (`/api/oncall`): one rotating schedule; new incidents are assigned to whoever is on call
 - JWT auth (register/login), input validation with Zod, central error handling
 
 ## Tech and architecture
@@ -37,6 +38,45 @@ scripts/send-alert.sh firing payments critical   # deduplicated
 scripts/send-alert.sh resolved payments critical
 ```
 
+## On-call schedule
+There is a single rotating schedule for the whole app. `GET /api/oncall` returns it together with whoever is on call right now; `PUT /api/oncall` replaces it. Both need a token. A new incident gets `assignedTo` set to the member on call when it is created (it stays `null` if there is no schedule or nobody is on call yet); repeat alerts never change it.
+
+The schedule is `members` (user ids, in rotation order, 1 to 100), `rotationHours` (0.01 to 8760) and `startDate` (an ISO 8601 datetime with `Z` or an offset, e.g. `2026-01-01T09:00:00Z`). The first member is on call from `startDate`; each member holds a slot of `rotationHours`, and exactly at a handover the next member takes over. Before `startDate` nobody is on call.
+
+These examples are illustrative: the test suite sends the same kinds of requests, but the commands below are not run automatically. Server on `localhost:4000`:
+
+```bash
+# Register a user, or log in if the account already exists; prints { token, user: { id, ... } }
+signin() {
+  local r
+  r=$(curl -s -X POST localhost:4000/api/auth/register -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"email\":\"$2\",\"password\":\"password123\"}")
+  echo "$r" | jq -e .token >/dev/null || r=$(curl -s -X POST localhost:4000/api/auth/login -H 'Content-Type: application/json' -d "{\"email\":\"$2\",\"password\":\"password123\"}")
+  echo "$r"
+}
+
+# Sign in Ada (token and id) and Grace (id); safe to run repeatedly
+ADA=$(signin Ada ada@example.com); TOKEN=$(echo "$ADA" | jq -r .token); ADA_ID=$(echo "$ADA" | jq -r .user.id)
+GRACE_ID=$(signin Grace grace@example.com | jq -r .user.id)
+
+# Set the schedule: two members, 12-hour rotation; the response is the stored schedule
+curl -s -X PUT localhost:4000/api/oncall -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"members\":[\"$ADA_ID\",\"$GRACE_ID\"],\"rotationHours\":12,\"startDate\":\"2026-01-01T09:00:00Z\"}" | jq
+
+# Read it and see who is on call now
+curl -s -H "Authorization: Bearer $TOKEN" localhost:4000/api/oncall | jq
+
+# A bad request returns 400
+curl -s -i -X PUT localhost:4000/api/oncall -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"members":[],"rotationHours":0,"startDate":"nope"}'
+
+# No token returns 401
+curl -s -i localhost:4000/api/oncall
+
+# Send an alert and see the assignee
+scripts/send-alert.sh firing payments critical
+curl -s -H "Authorization: Bearer $TOKEN" localhost:4000/api/incidents | jq '.items[] | {title, assignedTo}'
+```
+
 ## Testing
 ```bash
 cd server && npm test
@@ -47,7 +87,6 @@ Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers aut
 _TODO: add screenshots or a short demo link._
 
 ## Known limitations
-- No on-call rotation or escalation timers yet
 - No roles/permissions: any authenticated user can act on any incident
 - Polling (10s) instead of websockets
 - No rate limiting on auth or webhook endpoints

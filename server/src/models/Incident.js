@@ -17,6 +17,7 @@ const incidentSchema = new mongoose.Schema(
     service: { type: String, default: 'unknown', index: true },
     severity: { type: String, enum: ['critical', 'high', 'medium', 'low'], default: 'medium' },
     escalationLevel: { type: Number, default: 0 },
+    assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     status: { type: String, enum: ['triggered', 'acknowledged', 'resolved'], default: 'triggered', index: true },
     alertCount: { type: Number, default: 1 },
     firstAlertAt: { type: Date, default: Date.now },

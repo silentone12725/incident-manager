@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const config = require('./config');
 const app = require('./app');
+const Schedule = require('./models/Schedule');
+const { boot } = require('./boot');
 const { escalateStale } = require('./services/escalation');
 
 function startEscalationJob() {
@@ -21,13 +23,9 @@ function startEscalationJob() {
   }, config.escalationCheckSeconds * 1000);
 }
 
-mongoose
-  .connect(config.mongoUri)
-  .then(() => {
-    app.listen(config.port, () => console.log(`API listening on :${config.port}`));
-    startEscalationJob();
-  })
-  .catch((err) => {
-    console.error('Failed to connect to MongoDB', err.message);
-    process.exit(1);
-  });
+boot({
+  connect: () => mongoose.connect(config.mongoUri),
+  createIndexes: () => Schedule.createIndexes(),
+  listen: () => app.listen(config.port, () => console.log(`API listening on :${config.port}`)),
+  startJobs: startEscalationJob,
+});

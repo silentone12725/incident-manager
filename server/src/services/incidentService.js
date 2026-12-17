@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const Incident = require('../models/Incident');
+const Schedule = require('../models/Schedule');
+const { currentOnCall } = require('./oncall');
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 
@@ -42,8 +44,18 @@ async function processAlert(alert) {
     return { action: 'deduplicated', incident: open };
   }
 
+  // Assign the current on-call member. A failed lookup must never block incident creation.
+  let assignedTo = null;
+  try {
+    const schedule = await Schedule.findOne({ key: 'default' });
+    assignedTo = currentOnCall(schedule, new Date());
+  } catch (err) {
+    console.error('On-call lookup failed', err);
+  }
+
   const labels = alert.labels || {};
   const incident = await Incident.create({
+    assignedTo,
     fingerprint,
     title: (alert.annotations && alert.annotations.summary) || labels.alertname || 'Unnamed alert',
     service: labels.service || labels.job || 'unknown',
