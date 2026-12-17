@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const mongoose = require('mongoose');
@@ -9,7 +10,7 @@ function requireAuth(req, res, next) {
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return next(new HttpError(401, 'Missing token'));
   try {
-    const payload = jwt.verify(token, config.jwtSecret);
+    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
     req.user = { id: payload.sub, name: payload.name };
     next();
   } catch {
@@ -27,7 +28,11 @@ const requireAdmin = asyncHandler(async (req, res, next) => {
 });
 
 function requireWebhookKey(req, res, next) {
-  if (req.headers['x-api-key'] !== config.webhookApiKey) return next(new HttpError(401, 'Invalid API key'));
+  const key = req.headers['x-api-key'];
+  const sha = (v) => crypto.createHash('sha256').update(v).digest();
+  if (typeof key !== 'string' || !crypto.timingSafeEqual(sha(key), sha(config.webhookApiKey))) {
+    return next(new HttpError(401, 'Invalid API key'));
+  }
   next();
 }
 

@@ -5,6 +5,9 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
 const config = require('../src/config');
+const jwt = require('jsonwebtoken');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 let mongod;
 before(async () => {
@@ -52,6 +55,17 @@ describe('auth', () => {
 });
 
 describe('webhook', () => {
+  const post = (key) => {
+    const r = request(app).post('/api/webhook/alerts');
+    return (key === undefined ? r : r.set('x-api-key', key)).send({ alerts: [firing()] });
+  };
+  it('rejects a wrong key and accepts the right one', async () => {
+    expect((await post('wrong')).status).toBe(401);
+    expect((await post(config.webhookApiKey)).status).toBe(202);
+  });
+  it('gives 401, not an error, for a missing key', async () => {
+    expect((await post(undefined)).status).toBe(401);
+  });
   it('requires the api key', async () => {
     const res = await request(app).post('/api/webhook/alerts').send({ alerts: [firing()] });
     expect(res.status).toBe(401);
@@ -117,5 +131,35 @@ describe('incident lifecycle', () => {
     const stats = await request(app).get('/api/incidents/stats').set(auth);
     expect(stats.body.total).toBe(1);
     expect(stats.body.mttaSeconds).not.toBeNull();
+  });
+});
+
+describe('jwt algorithm pinning', () => {
+  it('rejects a token signed with a non-HS256 algorithm', async () => {
+    const make = (alg) => jwt.sign({ sub: 'u1', name: 'x' }, config.jwtSecret, { algorithm: alg });
+    const get = (t) => request(app).get('/api/incidents').set('Authorization', `Bearer ${t}`);
+    expect((await get(make('HS512'))).status).toBe(401);
+    expect((await get(make('HS256'))).status === 401).toBe(false);
+  });
+});
+
+describe('production config', () => {
+  const load = (env) =>
+    spawnSync(process.execPath, ['-e', "require('./src/config')"], {
+      cwd: path.join(__dirname, '..'),
+      env: { PATH: process.env.PATH, NODE_ENV: 'production', ...env },
+      encoding: 'utf8',
+    });
+  const good = { JWT_SECRET: 'a-real-secret', WEBHOOK_API_KEY: 'a-real-key' };
+  it('throws for unset or default secrets', () => {
+    expect(load({ JWT_SECRET: '', WEBHOOK_API_KEY: '' }).status).toBe(1);
+    expect(load({ ...good, WEBHOOK_API_KEY: '' }).status).toBe(1);
+    for (const bad of ['dev-secret', 'dev-webhook-key', 'change-me', 'change-me-too']) {
+      expect(load({ ...good, JWT_SECRET: bad }).status).toBe(1);
+      expect(load({ ...good, WEBHOOK_API_KEY: bad }).status).toBe(1);
+    }
+  });
+  it('starts with real secrets', () => {
+    expect(load(good).status).toBe(0);
   });
 });

@@ -6,6 +6,14 @@ function positiveNumber(value, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+if (process.env.NODE_ENV === 'production') {
+  const defaults = ['dev-secret', 'dev-webhook-key', 'change-me', 'change-me-too'];
+  for (const name of ['JWT_SECRET', 'WEBHOOK_API_KEY']) {
+    const v = process.env[name];
+    if (!v || defaults.includes(v)) throw new Error(`${name} must be set to a non-default value in production`);
+  }
+}
+
 module.exports = {
   port: process.env.PORT || 4000,
   mongoUri: process.env.MONGO_URI || 'mongodb://localhost:27017/incident-manager',
