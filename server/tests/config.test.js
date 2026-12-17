@@ -1,9 +1,12 @@
-const { describe, it, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { expect } = require('./helpers');
 
 // config.js calls dotenv.config() on load. A stub keeps a developer's server/.env
-// out of these tests, so "unset" really means the documented default. (This isolation
-// is not mutation-tested: that would need a real server/.env.)
+// out of these tests, so "unset" really means the documented default. The isolation
+// itself is tested at the bottom, with a throwaway .env in a temp directory.
 const dotenvPath = require.resolve('dotenv');
 const configPath = require.resolve('../src/config');
 const realDotenv = require.cache[dotenvPath];
@@ -12,8 +15,9 @@ const original = {
   ESCALATION_CHECK_SECONDS: process.env.ESCALATION_CHECK_SECONDS,
 };
 
-function load(name, value) {
-  require.cache[dotenvPath] = { id: dotenvPath, filename: dotenvPath, loaded: true, exports: { config() {} } };
+function load(name, value, { stub = true } = {}) {
+  if (stub) require.cache[dotenvPath] = { id: dotenvPath, filename: dotenvPath, loaded: true, exports: { config() {} } };
+  else delete require.cache[dotenvPath];
   delete require.cache[configPath];
   for (const k of Object.keys(original)) delete process.env[k];
   if (value !== undefined) process.env[name] = value;
@@ -63,4 +67,32 @@ describe('minimum check interval', () => {
       expect(load('ESCALATION_CHECK_SECONDS', value).escalationCheckSeconds).toBe(60);
     });
   }
+});
+
+describe('.env isolation', () => {
+  // dotenv reads ./.env from the working directory, so a temp directory with a
+  // .env that sets both values stands in for a developer's server/.env.
+  const cwd = process.cwd();
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'config-env-'));
+    fs.writeFileSync(path.join(dir, '.env'), 'ESCALATION_MINUTES=99\nESCALATION_CHECK_SECONDS=99\n');
+    process.chdir(dir);
+  });
+  afterEach(() => {
+    process.chdir(cwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('control: without the stub, a .env in the working directory is read', () => {
+    const cfg = load('ESCALATION_MINUTES', undefined, { stub: false });
+    expect(cfg.escalationMinutes).toBe(99);
+    expect(cfg.escalationCheckSeconds).toBe(99);
+  });
+
+  it('with the stub, the same .env is ignored and unset gives the defaults', () => {
+    const cfg = load('ESCALATION_MINUTES', undefined);
+    expect(cfg.escalationMinutes).toBe(15);
+    expect(cfg.escalationCheckSeconds).toBe(60);
+  });
 });
