@@ -25,7 +25,7 @@ export default function IncidentDetail({ id, onBack }) {
     <div className="card">
       <button onClick={onBack}>← Back</button>
       <h2>{incident.title} <span className={`badge ${incident.severity}`}>{incident.severity}</span></h2>
-      <p>{incident.service} · {incident.status} · {incident.alertCount} alert(s)</p>
+      <p>{incident.service} · {incident.status} · {incident.alertCount} alert(s){incident.escalationLevel > 0 && <> · <span className="badge high">Escalation level {incident.escalationLevel}</span></>}</p>
       {error && <p className="error">{error}</p>}
       <div className="actions">
         <button disabled={incident.status !== 'triggered'} onClick={() => act('ack')}>Acknowledge</button>
