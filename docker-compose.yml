@@ -7,8 +7,8 @@ services:
     build: ./server
     environment:
       MONGO_URI: mongodb://mongo:27017/incident-manager
-      JWT_SECRET: change-me
-      WEBHOOK_API_KEY: change-me-too
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      WEBHOOK_API_KEY: ${WEBHOOK_API_KEY:-change-me-too}
       PORT: 4000
     ports: ["4000:4000"]
     depends_on: [mongo]
