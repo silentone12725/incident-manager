@@ -136,10 +136,11 @@ describe('incident lifecycle', () => {
 
 describe('jwt algorithm pinning', () => {
   it('rejects a token signed with a non-HS256 algorithm', async () => {
-    const make = (alg) => jwt.sign({ sub: 'u1', name: 'x' }, config.jwtSecret, { algorithm: alg });
+    const user = await require('../src/models/User').create({ name: 'x', email: 'x@example.com', passwordHash: 'unused' });
+    const make = (alg) => jwt.sign({ sub: user.id }, config.jwtSecret, { algorithm: alg });
     const get = (t) => request(app).get('/api/incidents').set('Authorization', `Bearer ${t}`);
     expect((await get(make('HS512'))).status).toBe(401);
-    expect((await get(make('HS256'))).status === 401).toBe(false);
+    expect((await get(make('HS256'))).status).toBe(200);
   });
 });
 
