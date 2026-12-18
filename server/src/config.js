@@ -31,14 +31,10 @@ module.exports = {
   jwtSecret: process.env.JWT_SECRET || 'dev-secret',
   webhookApiKey: process.env.WEBHOOK_API_KEY || 'dev-webhook-key',
   escalationMinutes: positiveNumber(process.env.ESCALATION_MINUTES, 15),
-<<<<<<< HEAD
-  escalationCheckSeconds: positiveNumber(process.env.ESCALATION_CHECK_SECONDS, 60),
+  escalationCheckSeconds: positiveNumber(process.env.ESCALATION_CHECK_SECONDS, 60, 1), // drives setInterval: at least 1 s
   corsOrigins: parseOrigins(process.env.CORS_ORIGIN),
   registrationEnabled: parseRegistrationEnabled(process.env.REGISTRATION_ENABLED, !isProduction),
   trustProxy,
   rateLimitAuthMax: positiveInteger(process.env.RATE_LIMIT_AUTH_MAX, 20),
   rateLimitWebhookMax: positiveInteger(process.env.RATE_LIMIT_WEBHOOK_MAX, 300),
-=======
-  escalationCheckSeconds: positiveNumber(process.env.ESCALATION_CHECK_SECONDS, 60, 1), // drives setInterval: at least 1 s
->>>>>>> code0/strict-config-numbers
 };
