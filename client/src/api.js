@@ -1,18 +1,23 @@
-const TOKEN_KEY = 'im_token';
+// The session lives in an httpOnly cookie, so no token is handled here.
+const CSRF = { 'X-Requested-With': 'incident-manager' };
+const NO_SIGNOUT = ['/auth/login', '/auth/token', '/auth/register'];
 
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+let onUnauthorized = null;
+export const setUnauthorizedHandler = (fn) => {
+  onUnauthorized = fn;
+};
 
 export async function api(path, { method = 'GET', body } = {}) {
-  const token = getToken();
   const res = await fetch(`/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...CSRF },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token) setToken(null);
+    // A failed login/register shows its own error; any other 401 means the session ended.
+    if (res.status === 401 && onUnauthorized && !NO_SIGNOUT.includes(path)) onUnauthorized();
     const detail = data.details ? ': ' + data.details.map((d) => d.message).join(', ') : '';
     const err = new Error((data.error || 'Request failed') + detail);
     err.status = res.status;

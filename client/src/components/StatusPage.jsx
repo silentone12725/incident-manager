@@ -21,7 +21,6 @@ export default function StatusPage() {
       {status.services.map((s) => (
         <div key={s.service} className={`service ${s.state}`}>
           <b>{s.service}</b> — {s.state}
-          <ul>{s.incidents.map((i, k) => <li key={k}>{i.title} ({i.severity})</li>)}</ul>
         </div>
       ))}
     </div>

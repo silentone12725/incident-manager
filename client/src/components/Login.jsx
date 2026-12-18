@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, setToken } from '../api.js';
+import { api } from '../api.js';
 
 export default function Login({ onAuthed }) {
   const [mode, setMode] = useState('login');
@@ -14,9 +14,10 @@ export default function Login({ onAuthed }) {
     setError('');
     setBusy(true);
     try {
-      const body = mode === 'login' ? { email: form.email, password: form.password } : form;
-      const { token } = await api(`/auth/${mode}`, { method: 'POST', body });
-      setToken(token);
+      const credentials = { email: form.email, password: form.password };
+      // Registration no longer signs in; register first, then log in.
+      if (mode === 'register') await api('/auth/register', { method: 'POST', body: form });
+      await api('/auth/login', { method: 'POST', body: credentials });
       onAuthed();
     } catch (err) {
       setError(err.message);
