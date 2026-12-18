@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { positiveInteger, parseTrustProxy, parseRegistrationEnabled, parseOrigins } = require('./configParsers');
 
 // NaN, zero or negative values fall back to the default.
 function positiveNumber(value, fallback) {
@@ -14,6 +15,12 @@ if (process.env.NODE_ENV === 'production') {
   }
 }
 
+const isProduction = process.env.NODE_ENV === 'production';
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+if (isProduction && trustProxy === 0) {
+  console.warn('TRUST_PROXY is not set: rate limiting will treat all clients behind a proxy as one. Set it to the number of proxies in front of the server.');
+}
+
 module.exports = {
   port: process.env.PORT || 4000,
   mongoUri: process.env.MONGO_URI || 'mongodb://localhost:27017/incident-manager',
@@ -21,4 +28,9 @@ module.exports = {
   webhookApiKey: process.env.WEBHOOK_API_KEY || 'dev-webhook-key',
   escalationMinutes: positiveNumber(process.env.ESCALATION_MINUTES, 15),
   escalationCheckSeconds: positiveNumber(process.env.ESCALATION_CHECK_SECONDS, 60),
+  corsOrigins: parseOrigins(process.env.CORS_ORIGIN),
+  registrationEnabled: parseRegistrationEnabled(process.env.REGISTRATION_ENABLED, !isProduction),
+  trustProxy,
+  rateLimitAuthMax: positiveInteger(process.env.RATE_LIMIT_AUTH_MAX, 20),
+  rateLimitWebhookMax: positiveInteger(process.env.RATE_LIMIT_WEBHOOK_MAX, 300),
 };

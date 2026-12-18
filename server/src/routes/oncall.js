@@ -3,7 +3,7 @@ const { z } = require('zod');
 const Schedule = require('../models/Schedule');
 const User = require('../models/User');
 const { currentOnCall } = require('../services/oncall');
-const { requireAuth, requireAdmin } =require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { HttpError, asyncHandler } = require('../middleware/errors');
 
 router.use(requireAuth);

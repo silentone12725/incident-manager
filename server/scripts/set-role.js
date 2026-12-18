@@ -1,6 +1,6 @@
 // Usage (from server/): npm run set-role -- <email> <admin|member>
-// Updates an existing account's role. Registration only creates members, so this
-// is how the first admin is made (register the account first, then run this).
+// Updates an existing account's role and signs the user out of every session.
+// This is the supported way to change a role; do not edit the field in the database.
 const mongoose = require('mongoose');
 const config = require('../src/config');
 const User = require('../src/models/User');
@@ -14,9 +14,17 @@ async function main() {
   const email = rawEmail.trim().toLowerCase();
 
   await mongoose.connect(config.mongoUri);
-  const user = await User.findOneAndUpdate({ email }, { role }, { returnDocument: 'after' });
-  if (!user) throw new Error(`No user with email ${email}`);
-  console.log(`${user.email} is now ${user.role}`);
+  // Only match a user whose effective role differs (a missing role counts as member),
+  // and bump tokenVersion in the same update so their existing sessions end.
+  const filter = role === 'admin' ? { email, role: { $ne: 'admin' } } : { email, role: 'admin' };
+  const user = await User.findOneAndUpdate(filter, { role, $inc: { tokenVersion: 1 } }, { returnDocument: 'after' });
+  if (user) {
+    console.log(`${user.email} is now ${user.role}; their existing sessions were signed out`);
+    return;
+  }
+  const existing = await User.findOne({ email }).select('email');
+  if (!existing) throw new Error(`No user with email ${email}`);
+  console.log(`${existing.email} is already ${role}; nothing changed`);
 }
 
 main()

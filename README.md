@@ -30,6 +30,8 @@ cd server && cp .env.example .env && npm install && npm run dev
 cd client && npm install && npm run dev   # http://localhost:5173
 ```
 
+The Compose secrets (`change-me`, `change-me-too`) are demo values; for any real use pass `JWT_SECRET` and `WEBHOOK_API_KEY` through the environment, and with `NODE_ENV=production` the server refuses to start on unset or default values.
+
 Send test alerts:
 
 ```bash
@@ -100,10 +102,16 @@ Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers aut
 _TODO: add screenshots or a short demo link._
 
 ## Known limitations
-- No roles/permissions: any authenticated user can act on any incident
 - Polling (10s) instead of websockets
-- No rate limiting on auth or webhook endpoints
 - Frontend has no automated tests
+- No rate limiting on `/api/auth` and `/api/webhook`: passwords and the webhook key can be guessed without limit, and bcrypt makes floods of login or register requests costly. In a real deployment use `express-rate-limit` or a reverse proxy.
+- Open self-registration: anyone who can reach the server can sign up, then acknowledge, resolve and annotate any incident and read member names and emails through `GET /api/oncall`; only the on-call schedule update needs the admin role. In a real deployment add an invite or allow-list, or a registration switch.
+- CORS is open to every origin (a bare `cors()`): auth is a bearer header, not a cookie, so there is no CSRF path, but any website's scripts can call the public endpoints. In a real deployment restrict the allowed origin.
+- No security headers (no `helmet`, no CSP in `nginx.conf`): small impact for a JSON API. In a real deployment add `helmet` and a CSP.
+- The token is kept in `localStorage` for 8 hours with no revocation: an XSS bug would steal it, though no XSS sink exists in `client/src` today. In a real deployment use an httpOnly cookie with CSRF protection.
+- Stale tokens: `requireAuth` does not load the user, so a deleted or demoted user keeps read, acknowledge and resolve access until the token expires (admin actions do re-check the database). In a real deployment load the user per request, or use short-lived tokens with refresh.
+- Login timing: an unknown email skips bcrypt and answers faster, and `/api/auth/register` returns 409 for a taken email, so registered emails can be discovered. In a real deployment compare against a dummy hash on login.
+- The public status page shows incident titles, severities and services to anyone; titles come from alert text and could expose internal detail. In a real deployment show only service and state, or require a token.
 
 ## Code0 usage experience
 _Fill this in yourself with 3–5 real activities from your own use of Code0. For each: what you asked, how it helped, what you verified independently, and the outcome._

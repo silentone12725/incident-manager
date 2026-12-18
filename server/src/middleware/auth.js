@@ -5,27 +5,44 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const { HttpError, asyncHandler } = require('./errors');
 
-function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token) return next(new HttpError(401, 'Missing token'));
-  try {
-    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
-    req.user = { id: payload.sub, name: payload.name };
-    next();
-  } catch {
-    next(new HttpError(401, 'Invalid or expired token'));
-  }
-}
+const SESSION_COOKIE = 'im_session';
+const CSRF_HEADER = 'x-requested-with';
+const CSRF_VALUE = 'incident-manager';
+const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
-// Reads the role from the database on every call, so a promotion or demotion
-// applies to tokens that are already issued. Use after requireAuth.
-const requireAdmin = asyncHandler(async (req, res, next) => {
-  const user = mongoose.isValidObjectId(req.user.id) ? await User.findById(req.user.id).select('role') : null;
-  if (!user) throw new HttpError(401, 'Unknown user');
-  if (user.role !== 'admin') throw new HttpError(403, 'Admin only');
+// Bearer header first, else the session cookie. Loads the user on every request,
+// so deleted users, role changes and tokenVersion bumps take effect at once.
+const requireAuth = asyncHandler(async (req, res, next) => {
+  const header = req.headers.authorization || '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;
+  const token = bearer || req.cookies?.[SESSION_COOKIE];
+  if (!token) throw new HttpError(401, 'Missing token');
+
+  // CSRF: cookie-authenticated unsafe requests need the custom header.
+  if (!bearer && !SAFE_METHODS.includes(req.method) && req.headers[CSRF_HEADER] !== CSRF_VALUE) {
+    throw new HttpError(403, 'Missing CSRF header');
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+  } catch {
+    throw new HttpError(401, 'Invalid or expired token');
+  }
+  const user = mongoose.isValidObjectId(payload.sub)
+    ? await User.findById(payload.sub).select('name role tokenVersion')
+    : null;
+  // A token without tv counts as version 0.
+  if (!user || (payload.tv ?? 0) !== (user.tokenVersion ?? 0)) throw new HttpError(401, 'Invalid or expired token');
+  req.user = { id: user.id, name: user.name, role: user.role };
   next();
 });
+
+// Use after requireAuth, which already loaded the current role.
+function requireAdmin(req, res, next) {
+  if (req.user.role !== 'admin') return next(new HttpError(403, 'Admin only'));
+  next();
+}
 
 function requireWebhookKey(req, res, next) {
   const key = req.headers['x-api-key'];
@@ -36,4 +53,4 @@ function requireWebhookKey(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, requireAdmin, requireWebhookKey };
+module.exports = { requireAuth, requireAdmin, requireWebhookKey, SESSION_COOKIE };
