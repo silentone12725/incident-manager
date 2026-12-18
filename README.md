@@ -8,9 +8,9 @@ A small MERN incident and alert management app, inspired by on-call tooling for 
 - Incident lifecycle: triggered → acknowledged → resolved, with invalid transitions rejected (409)
 - Timeline per incident, with manual notes
 - Dashboard with filters, pagination, and MTTA/MTTR stats
-- Public status page (services with open incidents)
+- Public status page (service name and state only; no incident titles)
 - On-call rotation (`/api/oncall`): one rotating schedule; new incidents are assigned to whoever is on call
-- JWT auth (register/login), input validation with Zod, central error handling
+- Auth: httpOnly cookie session for the UI, bearer tokens for scripts (`POST /api/auth/token`), rate limiting, security headers; input validation with Zod, central error handling
 
 ## Tech and architecture
 - **MongoDB** + Mongoose, **Express**, **React** (Vite), **Node.js**
@@ -19,7 +19,7 @@ A small MERN incident and alert management app, inspired by on-call tooling for 
 - Vite dev server proxies `/api` to the backend
 
 ## Install and run
-Requires Node 20+ and MongoDB (local or Docker).
+Requires Node 20.6+ (the tests use `--env-file`) and MongoDB (local or Docker).
 
 ```bash
 # Option A: Docker
@@ -30,7 +30,23 @@ cd server && cp .env.example .env && npm install && npm run dev
 cd client && npm install && npm run dev   # http://localhost:5173
 ```
 
-The Compose secrets (`change-me`, `change-me-too`) are demo values; for any real use pass `JWT_SECRET` and `WEBHOOK_API_KEY` through the environment, and with `NODE_ENV=production` the server refuses to start on unset or default values.
+### Configuration
+Set in `server/.env` (see `.env.example`) or the environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `JWT_SECRET`, `WEBHOOK_API_KEY` | Secrets. With `NODE_ENV=production` the server refuses to start on unset or default values. |
+| `REGISTRATION_ENABLED` | `true` or `false`. Unset or empty: open outside production, **closed in production**. Any other value stops the server starting. |
+| `CORS_ORIGIN` | Comma separated origins allowed by CORS. Default: none (no CORS headers). For bearer-token clients only; the cookie session does not work cross-origin. |
+| `TRUST_PROXY` | Number of proxies in front of the server (whole number). Default `0`: proxy headers are not trusted. `true` is rejected. |
+| `RATE_LIMIT_AUTH_MAX` | Login, token and register requests per IP per 15 minutes, shared (default 20). |
+| `RATE_LIMIT_WEBHOOK_MAX` | Webhook requests per IP per minute (default 300). |
+
+### Docker modes
+- `docker-compose.yml` is the **demo**: demo secrets (`change-me`, `change-me-too`), open registration, `TRUST_PROXY=1`.
+- For production add the override: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`. It sets `NODE_ENV=production`, refuses to start unless `JWT_SECRET`, `WEBHOOK_API_KEY` and `TRUST_PROXY` are set, and leaves registration closed. Put a TLS-terminating proxy in front: the session cookie is `Secure` in production.
+- `TRUST_PROXY` is `1` when clients reach the Compose nginx directly, `2` when a TLS proxy sits in front of it. If it is off in production the server logs a warning at startup, because rate limiting would then treat every client as one.
+- With two proxies the outer one must set or overwrite `X-Forwarded-For` itself rather than pass a client-supplied value, and the Compose nginx and server (which publishes port 4000 in the base file) must not be reachable except through it. Otherwise a client can forge its address and evade the rate limit.
 
 Send test alerts:
 
@@ -46,27 +62,34 @@ There is a single rotating schedule for the whole app. `GET /api/oncall` returns
 The schedule is `members` (user ids, in rotation order, 1 to 100), `rotationHours` (0.01 to 8760) and `startDate` (an ISO 8601 datetime with `Z` or an offset, e.g. `2026-01-01T09:00:00Z`). The first member is on call from `startDate`; each member holds a slot of `rotationHours`, and exactly at a handover the next member takes over. Before `startDate` nobody is on call.
 
 ### Roles
-Every user is a `member` or an `admin`. Registration only ever creates members, so nobody can make themselves an admin. The role is read from the database on every schedule update, so a promotion or demotion applies at once, even to a token that is already issued.
+Every user is a `member` or an `admin`. Registration only ever creates members, so nobody can make themselves an admin. The role is read from the database on every request, so a promotion or demotion applies at once, even to a token that is already issued.
 
-Admins are made by whoever runs the server, with database access. `set-role` only updates an existing account, it does not create one, so first register the account through the API, then run it from `server/`:
+Admins are made by whoever runs the server, with database access. To create the first admin without ever opening registration:
+
+```bash
+cd server
+read -s ADMIN_PASSWORD; export ADMIN_PASSWORD      # at least 8 characters; never passed as an argument
+npm run create-admin -- ada@example.com Ada Lovelace
+unset ADMIN_PASSWORD
+```
+
+To change the role of an existing account, run `set-role` from `server/`:
 
 ```bash
 cd server && npm run set-role -- ada@example.com admin     # or: member
 ```
 
-The email is matched ignoring case and surrounding spaces. An unknown email, an invalid role, missing arguments or a database error print the reason and exit non-zero.
+The email is matched ignoring case and surrounding spaces. Both scripts print the reason and exit non-zero on an unknown or existing email, bad input or a database error. `set-role` signs the user out of every session when their role really changes (it bumps their `tokenVersion`); setting the role they already have changes nothing. Always use `set-role` to change roles: editing the `role` field directly in the database does not sign anyone out, so a directly promoted user's existing sessions become admin sessions at once, and a directly demoted user's old token still works for reading, acknowledging and resolving until it expires.
 
-Known limitation: `GET /api/oncall` returns the on-call member's name and email to every authenticated user, and registration is open.
+Known limitation: `GET /api/oncall` returns the on-call member's name and email to every authenticated user.
 
 These examples are illustrative (and assume Ada has been made an admin as above, otherwise the `PUT` returns 403): the test suite sends the same kinds of requests, but the commands below are not run automatically. Server on `localhost:4000`:
 
 ```bash
-# Register a user, or log in if the account already exists; prints { token, user: { id, ... } }
+# Register (ignored if the account exists), then get a bearer token; prints { token, user: { id, ... } }
 signin() {
-  local r
-  r=$(curl -s -X POST localhost:4000/api/auth/register -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"email\":\"$2\",\"password\":\"password123\"}")
-  echo "$r" | jq -e .token >/dev/null || r=$(curl -s -X POST localhost:4000/api/auth/login -H 'Content-Type: application/json' -d "{\"email\":\"$2\",\"password\":\"password123\"}")
-  echo "$r"
+  curl -s -X POST localhost:4000/api/auth/register -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"email\":\"$2\",\"password\":\"password123\"}" >/dev/null
+  curl -s -X POST localhost:4000/api/auth/token -H 'Content-Type: application/json' -d "{\"email\":\"$2\",\"password\":\"password123\"}"
 }
 
 # Sign in Ada (token and id) and Grace (id); safe to run repeatedly
@@ -96,7 +119,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:4000/api/incidents | jq '.it
 ```bash
 cd server && npm test
 ```
-Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers auth, webhook key/validation, dedup, auto-resolve, lifecycle transitions, error codes, stats and the status page.
+Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers auth and sessions, rate limiting, CSRF, token invalidation, the admin scripts, webhook key/validation, dedup, auto-resolve, lifecycle transitions, error codes, stats and the status page.
 
 ## Screenshots
 _TODO: add screenshots or a short demo link._
@@ -104,14 +127,16 @@ _TODO: add screenshots or a short demo link._
 ## Known limitations
 - Polling (10s) instead of websockets
 - Frontend has no automated tests
-- No rate limiting on `/api/auth` and `/api/webhook`: passwords and the webhook key can be guessed without limit, and bcrypt makes floods of login or register requests costly. In a real deployment use `express-rate-limit` or a reverse proxy.
-- Open self-registration: anyone who can reach the server can sign up, then acknowledge, resolve and annotate any incident and read member names and emails through `GET /api/oncall`; only the on-call schedule update needs the admin role. In a real deployment add an invite or allow-list, or a registration switch.
-- CORS is open to every origin (a bare `cors()`): auth is a bearer header, not a cookie, so there is no CSRF path, but any website's scripts can call the public endpoints. In a real deployment restrict the allowed origin.
-- No security headers (no `helmet`, no CSP in `nginx.conf`): small impact for a JSON API. In a real deployment add `helmet` and a CSP.
-- The token is kept in `localStorage` for 8 hours with no revocation: an XSS bug would steal it, though no XSS sink exists in `client/src` today. In a real deployment use an httpOnly cookie with CSRF protection.
-- Stale tokens: `requireAuth` does not load the user, so a deleted or demoted user keeps read, acknowledge and resolve access until the token expires (admin actions do re-check the database). In a real deployment load the user per request, or use short-lived tokens with refresh.
-- Login timing: an unknown email skips bcrypt and answers faster, and `/api/auth/register` returns 409 for a taken email, so registered emails can be discovered. In a real deployment compare against a dummy hash on login.
-- The public status page shows incident titles, severities and services to anyone; titles come from alert text and could expose internal detail. In a real deployment show only service and state, or require a token.
+- Rate limits are per client IP, not per account, and need `TRUST_PROXY` set correctly behind a proxy. They live in each server process's memory: they reset on restart and are not shared between instances, so they assume a single instance (scaling out needs a shared store).
+- A copied token stays valid until it expires (8 hours), except that deleting the user or changing their role with `set-role` invalidates all their tokens at once. Logout only clears the browser cookie, and there is no "sign out everywhere" action for ordinary users.
+- Roles must be changed with `set-role`; editing the field in the database does not sign the user out (see Roles).
+- CSRF protection rests on `SameSite=Strict` plus the `X-Requested-With` header. XSS could still act as the signed-in user while the page is open, though it cannot take the token away. Browser apps on another origin are not supported for the cookie session.
+- Email enumeration is reduced, not closed: register responses are identical, but someone can register an address with a password of their choosing and then try to log in with it (a new address succeeds, an existing account answers 401), and small timing differences may remain. Closing this needs email verification or a restriction on who can register.
+- Login timing: unknown emails are compared against a dummy hash at the current `BCRYPT_COST`. An account whose stored hash has a different cost (created before a future cost change, or imported) may still be told apart by timing until its password is rehashed; there is no rehash-on-login.
+- No email verification, so open registration (the demo default) still lets anyone sign up; production defaults to closed.
+- `GET /api/oncall` shows the on-call member's name and email to every signed-in user.
+- Polling (10s) instead of websockets
+- Frontend has no automated tests
 
 ## Code0 usage experience
 _Fill this in yourself with 3–5 real activities from your own use of Code0. For each: what you asked, how it helped, what you verified independently, and the outcome._
