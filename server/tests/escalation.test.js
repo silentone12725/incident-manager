@@ -1,6 +1,6 @@
 const { describe, it, before, after, afterEach } = require('node:test');
 const request = require('supertest');
-const { expect } = require('./helpers');
+const { expect, registerAndLogin } = require('./helpers');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
@@ -40,8 +40,7 @@ const reload = (inc) => Incident.findById(inc._id);
 const escalatedEntries = (doc) => doc.timeline.filter((e) => e.type === 'escalated');
 
 async function login() {
-  const res = await request(app).post('/api/auth/register').send({ name: 'Ada', email: 'ada@example.com', password: 'password123' });
-  return res.body.token;
+  return (await registerAndLogin(app, 'Ada', 'ada@example.com')).token;
 }
 
 describe('escalateStale', () => {

@@ -3,7 +3,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const request = require('supertest');
-const { expect } = require('./helpers');
+const { expect, registerAndLogin } = require('./helpers');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
@@ -294,8 +294,8 @@ describe('real server.js startup', () => {
 
 describe('/api/oncall', () => {
   const register = async (name, email) => {
-    const res = await request(app).post('/api/auth/register').send({ name, email, password: 'password123' });
-    return { token: res.body.token, id: res.body.user.id };
+    const u = await registerAndLogin(app, name, email);
+    return { token: u.token, id: u.id };
   };
   async function setup() {
     const ada = await register('Ada', 'ada@example.com');
@@ -542,8 +542,7 @@ describe('on-call assignment in processAlert', () => {
 
 describe('roles', () => {
   const register = async (name, email) => {
-    const res = await request(app).post('/api/auth/register').send({ name, email, password: 'password123' });
-    return { token: res.body.token, id: res.body.user.id, user: res.body.user };
+    return registerAndLogin(app, name, email);
   };
   const as = (u) => ({ Authorization: `Bearer ${u.token}` });
   const put = (u, members) =>

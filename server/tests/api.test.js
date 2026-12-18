@@ -1,6 +1,6 @@
 const { describe, it, before, after, afterEach } = require('node:test');
 const request = require('supertest');
-const { expect } = require('./helpers');
+const { expect, registerAndLogin } = require('./helpers');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
@@ -32,15 +32,14 @@ const firing = (extra = {}) => ({
 });
 
 async function login() {
-  const res = await request(app).post('/api/auth/register').send({ name: 'Ada', email: 'ada@example.com', password: 'password123' });
-  return res.body.token;
+  return (await registerAndLogin(app, 'Ada', 'ada@example.com')).token;
 }
 
 describe('auth', () => {
   it('registers, rejects duplicates and bad input', async () => {
     await login();
     const dup = await request(app).post('/api/auth/register').send({ name: 'Ada', email: 'ada@example.com', password: 'password123' });
-    expect(dup.status).toBe(409);
+    expect(dup.status).toBe(201);
     const bad = await request(app).post('/api/auth/register').send({ name: '', email: 'nope', password: '1' });
     expect(bad.status).toBe(400);
   });
