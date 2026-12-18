@@ -141,9 +141,33 @@ Dashboard with escalation levels, an incident's timeline, and the public status 
 - `GET /api/oncall` shows the on-call member's name and email to every signed-in user.
 
 ## Code0 usage experience
-_Fill this in yourself with 3–5 real activities from your own use of Code0. For each: what you asked, how it helped, what you verified independently, and the outcome._
+The base app (API, client, Compose, first 11 tests) was scaffolded before the Code0 tasks. All feature work below was done in Code0, one task per branch. Before approving each Code0 plan, I had it audited in several passes with two other assistants (Claude Code and ChatGPT), and revised the plan when they found gaps. After each task, Claude Code ran independent checks on the result. I never accepted a task on Code0's own report alone.
 
-1. **Activity:** …
-   - How Code0 helped: …
-   - What I verified myself: …
-   - Outcome: …
+1. **Fixing the 401 bug**
+   - Asked: the dashboard ignored its `onUnauthorized` prop, so an expired session left a broken page.
+   - Code0 produced: `api.js` now throws errors carrying `status`, and the dashboard returns to the login form on a 401.
+   - Verified myself: an app-signed token that expires after 2 seconds, then a garbage token. Both return to the login form. Validation (400) and server errors (500) do not log the user out, and a normal login still works.
+   - Outcome: worked first time.
+
+2. **Incident escalation, planned then built**
+   - Asked: `escalateStale(now, thresholdMs)`, an escalation level and timeline entry, and a timer started only from `server.js`. The plan went through several revisions before I approved it (timing rule, level cap, config names).
+   - Verified myself: ran the server with a 12-second threshold and watched an unacknowledged incident escalate, then escalate again.
+   - Outcome: **Code0 was wrong first.** Its single bulk update used an aggregation pipeline without Mongoose's `updatePipeline` option, so the real run failed. It had not caught this itself. I reported it and it fixed it. It also added a `Co-authored-by` trailer to its commits, which I stripped before publishing.
+
+3. **Escalation tests**
+   - Asked: tests for just below, exactly at and after the threshold, repeat timing, cap at level 3, and that acknowledged and resolved incidents are excluded.
+   - Code0 produced: 14 tests. The suite went from 11 to 25.
+   - Verified myself: deliberately broke the logic and confirmed the tests failed.
+   - Outcome: Code0 first cut the test branch from `master` without the escalation code. I reset the branch onto the feature branch and it redid the work.
+
+4. **On-call schedule and incident assignment**
+   - Asked: a rotating schedule, a pure `currentOnCall(schedule, now)`, an authenticated API, and assignment on new incidents.
+   - Code0 produced: the model, service, routes, 37 tests and a startup index check. Claude Code raised edge cases in plan review (exact handover, fractional slots, the lookup failing) and Code0 added them.
+   - Verified myself: ran every README curl example against a real server and database, then mutated the code and confirmed the tests failed.
+   - Outcome: **Code0 was wrong twice.** Its mutation check hung forever: a test waited on a step that no longer ran and had no timeout, and its first fix targeted the wrong test. It also refused to commit because its own revert command failed on untracked files, so I committed it myself.
+
+5. **Security review and hardening**
+   - Asked: review the auth, webhook, config and error code and fix only what I chose.
+   - Code0 produced: a report on default secrets, a non-timing-safe key comparison, an unpinned JWT algorithm and an exposed database port. Its review helper stopped because `npm audit` was refused, so Code0 finished the review itself. A later task added cookie sessions, CSRF protection, rate limiting, security headers and an admin-only schedule update. The suite is now 173 tests.
+   - Verified myself: rebuilt Compose from scratch with nothing configured and drove the UI in a browser (login, acknowledge, expired session, Secure cookie over HTTPS). I also ran the production override.
+   - Outcome: one suggested fix, making Compose refuse to start without secrets, would have broken the one-command start. I kept demo defaults and added a production override instead.
