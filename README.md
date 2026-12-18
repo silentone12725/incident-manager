@@ -25,9 +25,11 @@ Requires Node 20.6+ (the tests use `--env-file`) and MongoDB (local or Docker).
 # Option A: Docker
 docker compose up --build        # UI on http://localhost:5173, API on :4000
 
-# Option B: local
+# Option B: local (MongoDB must be running, e.g. docker run -d -p 27017:27017 mongo:7)
+# Terminal 1, from the repository root: API on :4000
 cd server && cp .env.example .env && npm install && npm run dev
-cd client && npm install && npm run dev   # http://localhost:5173
+# Terminal 2, from the repository root: UI on http://localhost:5173
+cd client && npm install && npm run dev
 ```
 
 ### Configuration
