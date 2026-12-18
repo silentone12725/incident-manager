@@ -1,0 +1,14 @@
+# Production override. Use together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Needs HTTPS in front (the session cookie is Secure). Registration stays closed;
+# create the first admin with `npm run create-admin` (see README).
+services:
+  server:
+    environment:
+      NODE_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      WEBHOOK_API_KEY: ${WEBHOOK_API_KEY:?set WEBHOOK_API_KEY}
+      # 1 = clients reach the Compose nginx directly; 2 = a TLS proxy sits in front of it.
+      TRUST_PROXY: ${TRUST_PROXY:?set TRUST_PROXY to the number of proxies in front of the server}
+      # Left unset: registration is closed in production unless you set REGISTRATION_ENABLED=true.
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-}

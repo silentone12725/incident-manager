@@ -1,3 +1,5 @@
+# Demo setup: demo secrets and open registration. For production use
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 services:
   mongo:
     image: mongo:7
@@ -10,6 +12,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me}
       WEBHOOK_API_KEY: ${WEBHOOK_API_KEY:-change-me-too}
       PORT: 4000
+      # Number of proxies in front of the server (the client's nginx); used for rate limiting.
+      TRUST_PROXY: 1
+      # Empty: open registration in this demo setup. See docker-compose.prod.yml for production.
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-}
     ports: ["4000:4000"]
     depends_on: [mongo]
   client:
