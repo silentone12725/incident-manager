@@ -110,7 +110,7 @@ curl -s -i -X PUT localhost:4000/api/oncall -H "Authorization: Bearer $TOKEN" -H
 # No token returns 401
 curl -s -i localhost:4000/api/oncall
 
-# Send an alert and see the assignee
+# Send an alert and see the assignee (only a NEW incident gets one; a repeat alert for an open incident keeps its assignee)
 scripts/send-alert.sh firing payments critical
 curl -s -H "Authorization: Bearer $TOKEN" localhost:4000/api/incidents | jq '.items[] | {title, assignedTo}'
 ```
@@ -122,7 +122,11 @@ cd server && npm test
 Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers auth and sessions, rate limiting, CSRF, token invalidation, the admin scripts, webhook key/validation, dedup, auto-resolve, lifecycle transitions, error codes, stats and the status page.
 
 ## Screenshots
-_TODO: add screenshots or a short demo link._
+Dashboard with escalation levels, an incident's timeline, and the public status page (demo data, escalation timers shortened for the capture):
+
+![Dashboard](docs/screenshots/dashboard.png)
+![Incident detail](docs/screenshots/incident-detail.png)
+![Status page](docs/screenshots/status-page.png)
 
 ## Known limitations
 - Polling (10s) instead of websockets
@@ -135,8 +139,6 @@ _TODO: add screenshots or a short demo link._
 - Login timing: unknown emails are compared against a dummy hash at the current `BCRYPT_COST`. An account whose stored hash has a different cost (created before a future cost change, or imported) may still be told apart by timing until its password is rehashed; there is no rehash-on-login.
 - No email verification, so open registration (the demo default) still lets anyone sign up; production defaults to closed.
 - `GET /api/oncall` shows the on-call member's name and email to every signed-in user.
-- Polling (10s) instead of websockets
-- Frontend has no automated tests
 
 ## Code0 usage experience
 _Fill this in yourself with 3–5 real activities from your own use of Code0. For each: what you asked, how it helped, what you verified independently, and the outcome._
