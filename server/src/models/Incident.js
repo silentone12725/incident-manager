@@ -31,4 +31,12 @@ const incidentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// At most one open incident per fingerprint. This is what makes deduplication safe when
+// identical alerts arrive at the same moment: the loser of the race gets a duplicate-key
+// error and folds into the winner instead of creating a second incident.
+incidentSchema.index(
+  { fingerprint: 1 },
+  { unique: true, partialFilterExpression: { status: { $in: ['triggered', 'acknowledged'] } }, name: 'one_open_per_fingerprint' }
+);
+
 module.exports = mongoose.model('Incident', incidentSchema);

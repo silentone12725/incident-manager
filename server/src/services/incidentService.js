@@ -18,6 +18,21 @@ function normalizeSeverity(s) {
   return SEVERITIES.includes(v) ? v : 'medium';
 }
 
+// Fold a repeat alert into the open incident with this fingerprint, atomically, so
+// concurrent duplicates never lose a count or a timeline entry. Null if none is open.
+function foldIntoOpen(fingerprint) {
+  const now = new Date();
+  return Incident.findOneAndUpdate(
+    { fingerprint, status: { $ne: 'resolved' } },
+    {
+      $inc: { alertCount: 1 },
+      $set: { lastAlertAt: now },
+      $push: { timeline: { type: 'alert', message: 'Duplicate alert received', at: now } },
+    },
+    { returnDocument: 'after' }
+  );
+}
+
 /**
  * Process one Alertmanager-style alert.
  * firing   -> create an incident, or fold into the open incident with the same fingerprint (dedup)
@@ -36,13 +51,8 @@ async function processAlert(alert) {
     return { action: 'resolved', incident: open };
   }
 
-  if (open) {
-    open.alertCount += 1;
-    open.lastAlertAt = new Date();
-    open.timeline.push({ type: 'alert', message: 'Duplicate alert received' });
-    await open.save();
-    return { action: 'deduplicated', incident: open };
-  }
+  const folded = await foldIntoOpen(fingerprint);
+  if (folded) return { action: 'deduplicated', incident: folded };
 
   // Assign the current on-call member. A failed lookup must never block incident creation.
   let assignedTo = null;
@@ -54,15 +64,25 @@ async function processAlert(alert) {
   }
 
   const labels = alert.labels || {};
-  const incident = await Incident.create({
-    assignedTo,
-    fingerprint,
-    title: (alert.annotations && alert.annotations.summary) || labels.alertname || 'Unnamed alert',
-    service: labels.service || labels.job || 'unknown',
-    severity: normalizeSeverity(labels.severity),
-    firstAlertAt: alert.startsAt ? new Date(alert.startsAt) : new Date(),
-    timeline: [{ type: 'triggered', message: 'Incident created from alert' }],
-  });
+  let incident;
+  try {
+    incident = await Incident.create({
+      assignedTo,
+      fingerprint,
+      title: (alert.annotations && alert.annotations.summary) || labels.alertname || 'Unnamed alert',
+      service: labels.service || labels.job || 'unknown',
+      severity: normalizeSeverity(labels.severity),
+      firstAlertAt: alert.startsAt ? new Date(alert.startsAt) : new Date(),
+      timeline: [{ type: 'triggered', message: 'Incident created from alert' }],
+    });
+  } catch (err) {
+    // Another alert with the same fingerprint created the incident first (unique index):
+    // this one is a duplicate. Anything else is a real failure.
+    if (err.code !== 11000) throw err;
+    const winner = await foldIntoOpen(fingerprint);
+    if (!winner) throw err;
+    return { action: 'deduplicated', incident: winner };
+  }
   return { action: 'created', incident };
 }
 

@@ -4,6 +4,7 @@ const { expect, registerAndLogin } = require('./helpers');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
+const Incident = require('../src/models/Incident');
 const config = require('../src/config');
 const jwt = require('jsonwebtoken');
 const path = require('node:path');
@@ -161,5 +162,38 @@ describe('production config', () => {
   });
   it('starts with real secrets', () => {
     expect(load(good).status).toBe(0);
+  });
+});
+
+describe('duplicate alerts arriving at the same moment', () => {
+  it('folds simultaneous identical alerts into one incident', async () => {
+    await Incident.init(); // make sure the unique index exists before racing
+    const responses = await Promise.all(Array.from({ length: 10 }, () => hook([firing()])));
+    for (const r of responses) expect(r.status).toBe(202);
+    const actions = responses.map((r) => r.body.results[0].action).sort();
+    expect(actions.filter((a) => a === 'created').length).toBe(1);
+    expect(actions.filter((a) => a === 'deduplicated').length).toBe(9);
+    const all = await Incident.find();
+    expect(all.length).toBe(1);
+    expect(all[0].alertCount).toBe(10);
+    expect(all[0].timeline.filter((t) => t.type === 'alert').length).toBe(9);
+  });
+
+  it('still allows a new incident once the old one is resolved', async () => {
+    await Incident.init();
+    await hook([firing()]);
+    await hook([firing({ status: 'resolved' })]);
+    const again = await hook([firing()]);
+    expect(again.body.results[0].action).toBe('created');
+    expect((await Incident.find()).length).toBe(2);
+  });
+
+  it('keeps folding into an acknowledged incident', async () => {
+    await Incident.init();
+    const created = await hook([firing()]);
+    await Incident.updateOne({ _id: created.body.results[0].incidentId }, { status: 'acknowledged' });
+    const again = await hook([firing()]);
+    expect(again.body.results[0].action).toBe('deduplicated');
+    expect((await Incident.find()).length).toBe(1);
   });
 });

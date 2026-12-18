@@ -4,7 +4,7 @@ A small MERN incident and alert management app, inspired by on-call tooling for 
 
 ## Features
 - Alert webhook (`POST /api/webhook/alerts`, `x-api-key` protected) accepting Alertmanager/Grafana-style payloads
-- Deduplication by fingerprint: repeated firing alerts fold into one open incident; a `resolved` alert auto-resolves it
+- Deduplication by fingerprint: repeated firing alerts fold into one open incident, even when identical alerts arrive at the same moment (a partial unique index plus atomic updates); a `resolved` alert auto-resolves it
 - Incident lifecycle: triggered → acknowledged → resolved, with invalid transitions rejected (409)
 - Timeline per incident, with manual notes
 - Dashboard with filters, pagination, and MTTA/MTTR stats
@@ -121,7 +121,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:4000/api/incidents | jq '.it
 ```bash
 cd server && npm test
 ```
-Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers auth and sessions, rate limiting, CSRF, token invalidation, the admin scripts, webhook key/validation, dedup, auto-resolve, lifecycle transitions, error codes, stats and the status page.
+Uses Node's built-in test runner, Supertest and an in-memory MongoDB. Covers auth and sessions, rate limiting, CSRF, token invalidation, the admin scripts, webhook key/validation, dedup (including simultaneous duplicates), auto-resolve, lifecycle transitions, error codes, stats and the status page.
 
 ## Screenshots
 Dashboard with escalation levels, an incident's timeline, and the public status page (demo data, escalation timers shortened for the capture):
@@ -143,7 +143,7 @@ Dashboard with escalation levels, an incident's timeline, and the public status 
 - `GET /api/oncall` shows the on-call member's name and email to every signed-in user.
 
 ## Code0 usage experience
-The base app (API, client, Compose, first 11 tests) was scaffolded before the Code0 tasks. All feature work below was done in Code0, one task per branch. Before approving each Code0 plan, I had it audited in several passes with two other assistants (Claude Code and ChatGPT), and revised the plan when they found gaps. After each task, Claude Code ran independent checks on the result. I never accepted a task on Code0's own report alone.
+The base app (API, client, Compose, first 11 tests) was scaffolded before the Code0 tasks. All feature work below was done in Code0, one task per branch. Before approving each Code0 plan, I had it audited in several passes with two other assistants (Claude Code and ChatGPT), and revised the plan when they found gaps. After each task, Claude Code ran independent checks on the result. I never accepted a task on Code0's own report alone. One late correctness fix (a race that could create duplicate incidents for simultaneous identical alerts) was made with Claude Code rather than Code0, with its own test.
 
 1. **Fixing the 401 bug**
    - Asked: the dashboard ignored its `onUnauthorized` prop, so an expired session left a broken page.
@@ -170,6 +170,6 @@ The base app (API, client, Compose, first 11 tests) was scaffolded before the Co
 
 5. **Security review and hardening**
    - Asked: review the auth, webhook, config and error code and fix only what I chose.
-   - Code0 produced: a report on default secrets, a non-timing-safe key comparison, an unpinned JWT algorithm and an exposed database port. Its review helper stopped because `npm audit` was refused, so Code0 finished the review itself. A later task added cookie sessions, CSRF protection, rate limiting, security headers and an admin-only schedule update. The suite is now 173 tests.
+   - Code0 produced: a report on default secrets, a non-timing-safe key comparison, an unpinned JWT algorithm and an exposed database port. Its review helper stopped because `npm audit` was refused, so Code0 finished the review itself. A later task added cookie sessions, CSRF protection, rate limiting, security headers and an admin-only schedule update. The suite is now 176 tests.
    - Verified myself: rebuilt Compose from scratch with nothing configured and drove the UI in a browser (login, acknowledge, expired session, Secure cookie over HTTPS). I also ran the production override.
    - Outcome: one suggested fix, making Compose refuse to start without secrets, would have broken the one-command start. I kept demo defaults and added a production override instead.

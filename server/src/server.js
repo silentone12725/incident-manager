@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const config = require('./config');
 const app = require('./app');
 const Schedule = require('./models/Schedule');
+const Incident = require('./models/Incident');
 const { boot } = require('./boot');
 const { escalateStale } = require('./services/escalation');
 
@@ -25,7 +26,7 @@ function startEscalationJob() {
 
 boot({
   connect: () => mongoose.connect(config.mongoUri),
-  createIndexes: () => Schedule.createIndexes(),
+  createIndexes: () => Promise.all([Schedule.createIndexes(), Incident.createIndexes()]),
   listen: () => app.listen(config.port, () => console.log(`API listening on :${config.port}`)),
   startJobs: startEscalationJob,
 });
